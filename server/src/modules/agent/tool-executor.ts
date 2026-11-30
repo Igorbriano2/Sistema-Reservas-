@@ -5,7 +5,7 @@ import { cardapioCategorias, cardapioItens, conversas, excecoesHorario, regrasHo
 import { verificarDisponibilidade } from "../../lib/availability.js";
 import { agoraNoFuso } from "../../lib/time.js";
 import { resolverTierDoRodizio } from "../../lib/feriados.js";
-import { atualizarReservaDoCliente, buscarReservasDoCliente, cancelarReservaDoCliente } from "../../lib/reservations.js";
+import { atualizarReservaDoCliente, buscarReservasDoCliente, cancelarReservaDoCliente, nomesIdenticos } from "../../lib/reservations.js";
 import { AppError, RequisicaoInvalidaError } from "../../lib/errors.js";
 import { env } from "../../config/env.js";
 import { gerarTokenDeReserva } from "../../lib/reservation-link.js";
@@ -93,10 +93,16 @@ async function getReservationLink(ctx: AgentContext): Promise<ToolResultado> {
 // antes de alterar/cancelar - mesmo a busca ja sendo restrita ao ig_sender_id da
 // conversa (nunca vaza reserva de OUTRA conta), essa confirmacao verbal cobre o caso
 // de alguem diferente estar usando o mesmo numero/perfil de quem reservou.
-function formatarReserva(r: Awaited<ReturnType<typeof buscarReservasDoCliente>>[number]) {
+//
+// nome_confere_exatamente = false quando a reserva foi achada so por nome APROXIMADO
+// (ex: cliente disse "Igor Briano", reserva esta como "Igor Gustavo Briano"). Nesse caso
+// o agente precisa mostrar os dados da reserva e pedir pro cliente validar que e a dele
+// ANTES de alterar/cancelar (ver regra em REGRAS_FIXAS_DO_MASTER, lib/agent-prompt.ts).
+function formatarReserva(r: Awaited<ReturnType<typeof buscarReservasDoCliente>>[number], nomeInformado?: string) {
   return {
     reservation_id: r.id,
     cliente_nome: r.clienteNome,
+    nome_confere_exatamente: nomeInformado ? nomesIdenticos(r.clienteNome, nomeInformado) : true,
     cliente_telefone: r.clienteTelefone,
     data: r.data,
     hora_inicio: r.horaInicio,
@@ -124,7 +130,7 @@ async function findMyReservations(db: Database, ctx: AgentContext, input: unknow
     nomeCliente: nome_cliente,
     telefoneCliente: telefone_cliente,
   });
-  return { output: { reservas: lista.map(formatarReserva) } };
+  return { output: { reservas: lista.map((r) => formatarReserva(r, nome_cliente)) } };
 }
 
 const STATUS_ATIVOS = new Set(["pendente", "confirmada"]);
@@ -151,7 +157,7 @@ async function checkReservationStatus(db: Database, ctx: AgentContext, input: un
   if (futuras.length === 0) {
     return { output: { tem_reserva_ativa: false } };
   }
-  return { output: { tem_reserva_ativa: true, proxima_reserva: formatarReserva(futuras[0]) } };
+  return { output: { tem_reserva_ativa: true, proxima_reserva: formatarReserva(futuras[0], nome_cliente) } };
 }
 
 async function modifyMyReservation(db: Database, ctx: AgentContext, input: unknown): Promise<ToolResultado> {

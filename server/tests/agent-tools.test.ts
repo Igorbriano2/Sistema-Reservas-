@@ -201,6 +201,64 @@ describe("Tools do agente - posse de reserva (find/modify/cancel/status)", () =>
     expect((semTelefoneCerto.output as { reservas: unknown[] }).reservas).toHaveLength(0);
   });
 
+  it("find_my_reservations aceita nome aproximado (Igor Briano acha Igor Gustavo Briano) e sinaliza que nao e exato", async () => {
+    const { empresa, unidade, mesa } = await setupUnidadeCompleta();
+    const conversa = await criarConversa(empresa.id, unidade.id, "ig-nome-aprox");
+    const ctx: AgentContext = { empresaId: empresa.id, unidadeId: unidade.id, igSenderId: "ig-nome-aprox", conversaId: conversa.id };
+
+    await criarReservaDireta(unidade.id, mesa.id, null, {
+      clienteNome: "Igor Gustavo Briano",
+      clienteTelefone: "(43) 99999-1234",
+    });
+
+    type R = { reservas: Array<{ cliente_nome: string; nome_confere_exatamente: boolean }> };
+    const find = async (nome: string, tel = "43999991234") =>
+      (await executarTool(db, ctx, "find_my_reservations", { nome_cliente: nome, telefone_cliente: tel })).output as R;
+
+    const aproximado = await find("Igor Briano");
+    expect(aproximado.reservas).toHaveLength(1);
+    expect(aproximado.reservas[0].cliente_nome).toBe("Igor Gustavo Briano");
+    expect(aproximado.reservas[0].nome_confere_exatamente).toBe(false);
+
+    // Sem acento/caixa/ordem diferente do cadastro tambem acha; nome completo = exato.
+    expect((await find("IGOR gustavo briano")).reservas[0].nome_confere_exatamente).toBe(true);
+    expect((await find("briano igor")).reservas).toHaveLength(1);
+
+    // Reserva salva com acento, cliente digita sem.
+    await criarReservaDireta(unidade.id, mesa.id, null, { clienteNome: "João da Conceição", clienteTelefone: "43988880000" });
+    expect((await find("Joao Conceicao", "43988880000")).reservas).toHaveLength(1);
+
+    // Nome diferente (outra pessoa) ou telefone errado continuam sem achar nada.
+    expect((await find("Igor Silva")).reservas).toHaveLength(0);
+    expect((await find("Igor Briano", "43900000000")).reservas).toHaveLength(0);
+  });
+
+  it("modify_my_reservation e cancel_my_reservation funcionam com nome aproximado + telefone", async () => {
+    const { empresa, unidade, mesa } = await setupUnidadeCompleta();
+    const conversa = await criarConversa(empresa.id, unidade.id, "ig-nome-aprox-2");
+    const ctx: AgentContext = { empresaId: empresa.id, unidadeId: unidade.id, igSenderId: "ig-nome-aprox-2", conversaId: conversa.id };
+
+    const criada = await criarReservaDireta(unidade.id, mesa.id, null, {
+      clienteNome: "Igor Gustavo Briano",
+      clienteTelefone: "43999991234",
+    });
+
+    const errado = await executarTool(db, ctx, "cancel_my_reservation", {
+      reservation_id: criada.id,
+      nome_cliente: "Igor Silva",
+      telefone_cliente: "43999991234",
+    });
+    expect(errado.isError).toBe(true);
+
+    const certo = await executarTool(db, ctx, "cancel_my_reservation", {
+      reservation_id: criada.id,
+      nome_cliente: "Igor Briano",
+      telefone_cliente: "43999991234",
+    });
+    expect(certo.isError).toBeFalsy();
+    expect((certo.output as { status: string }).status).toBe("cancelada");
+  });
+
   it("cancel_my_reservation consegue cancelar uma reserva encontrada via fallback nome+telefone (outro canal)", async () => {
     const { empresa, unidade, mesa } = await setupUnidadeCompleta();
     const conversa = await criarConversa(empresa.id, unidade.id, "ig-outro-canal-2");

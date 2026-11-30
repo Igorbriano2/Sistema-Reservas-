@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, ne, or, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, inArray, ne, or, sql, type AnyColumn, type SQL } from "drizzle-orm";
 import type { Database, Queryable } from "../db/client.js";
 import { mesas, regrasHorario, reservas, saloes, type Reserva } from "../db/schema/index.js";
 import { diaDaSemana, intervalosSeSobrepoem, paraMinutos, somarMinutos } from "./time.js";
@@ -634,6 +634,45 @@ function apenasDigitos(valor: string): string {
   return valor.replace(/\D/g, "");
 }
 
+// Nome "de busca": sem acento, minusculo, so letras/numeros, palavras separadas por 1
+// espaco. Espelha, em JS, a normalizacao feita em SQL por nomeNormalizadoSql abaixo.
+export function normalizarNomeParaBusca(nome: string): string {
+  return nome
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+}
+
+// true so quando os dois nomes sao o mesmo (ignorando acento/caixa/pontuacao). Usado
+// pelas tools do agente pra saber se o nome bateu EXATO ou so por aproximacao - nesse
+// segundo caso o agente precisa mostrar os dados da reserva e pedir validacao.
+export function nomesIdenticos(a: string, b: string): boolean {
+  return normalizarNomeParaBusca(a) === normalizarNomeParaBusca(b);
+}
+
+// Mesma normalizacao de normalizarNomeParaBusca, mas no Postgres (sem depender da
+// extensao unaccent): troca as vogais acentuadas/cedilha/til, deixa minusculo e troca
+// qualquer coisa que nao seja letra/numero por espaco.
+function nomeNormalizadoSql(coluna: SQL | AnyColumn): SQL {
+  return sql`btrim(regexp_replace(lower(translate(${coluna}, 'ÁÀÂÃÄÉÈÊËÍÌÎÏÓÒÔÕÖÚÙÛÜÇÑáàâãäéèêëíìîïóòôõöúùûüçñ', 'AAAAAEEEEIIIIOOOOOUUUUCNaaaaaeeeeiiiiooooouuuucn')), '[^a-z0-9]+', ' ', 'g'))`;
+}
+
+// Nome aproximado: todas as palavras de um dos nomes precisam estar no outro. Assim
+// "Igor Briano" acha a reserva de "Igor Gustavo Briano" (e o contrario tambem), sem
+// aceitar nomes diferentes ("Igor Silva" NAO acha "Igor Gustavo Briano"). Isso so vale
+// junto com o telefone batendo exato (ver condicaoDePosseDaReserva).
+function condicaoDeNomeAproximado(nomeInformado: string): SQL | null {
+  const normalizado = normalizarNomeParaBusca(nomeInformado);
+  if (!normalizado) {
+    return null;
+  }
+  const palavrasDaReserva = sql`string_to_array(${nomeNormalizadoSql(reservas.clienteNome)}, ' ')`;
+  const palavrasInformadas = sql`string_to_array(${normalizado}, ' ')`;
+  return sql`(${palavrasInformadas} <@ ${palavrasDaReserva} OR ${palavrasDaReserva} <@ ${palavrasInformadas})`;
+}
+
 export interface IdentificacaoDoCliente {
   igSenderId: string;
   // Opcionais: o agente sempre pergunta nome+telefone antes de mexer numa reserva
@@ -657,7 +696,8 @@ function condicaoDePosseDaReserva(identificacao: IdentificacaoDoCliente): SQL {
   const porCanal = eq(reservas.igSenderId, identificacao.igSenderId);
   const nome = identificacao.nomeCliente?.trim();
   const telefone = identificacao.telefoneCliente?.trim();
-  if (!nome || !telefone) {
+  const nomeAproximado = nome ? condicaoDeNomeAproximado(nome) : null;
+  if (!nomeAproximado || !telefone) {
     return porCanal;
   }
   const porNomeETelefone = and(
@@ -666,7 +706,7 @@ function condicaoDePosseDaReserva(identificacao: IdentificacaoDoCliente): SQL {
     // sobra "D" - o Postgres recebia o padrao errado (removia a letra "D" literal em
     // vez de nao-digitos) e nunca normalizava o telefone de verdade.
     sql`regexp_replace(${reservas.clienteTelefone}, '\\D', '', 'g') = ${apenasDigitos(telefone)}`,
-    sql`lower(${reservas.clienteNome}) = lower(${nome})`,
+    nomeAproximado,
   )!;
   return or(porCanal, porNomeETelefone)!;
 }
