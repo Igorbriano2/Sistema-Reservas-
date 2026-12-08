@@ -74,3 +74,25 @@ export async function obterPerfilInstagram(accessToken: string, igSenderId: stri
   const dados = (await resposta.json()) as { name?: string; profile_pic?: string };
   return { nome: dados.name ?? null, fotoUrl: dados.profile_pic ?? null };
 }
+
+// Renova um token de longa duracao do Instagram por mais 60 dias. A Meta exige que o
+// token tenha pelo menos 24h e ainda nao tenha expirado; um token ja vencido nao tem
+// como ser renovado (so reconectando). Token invalido/expirado -> InstagramAuthError.
+export async function renovarTokenInstagram(accessToken: string): Promise<{ accessToken: string; expiraEmSegundos: number }> {
+  const url = `https://graph.instagram.com/refresh_access_token?grant_type=ig_refresh_token&access_token=${encodeURIComponent(accessToken)}`;
+  const resposta = await fetch(url);
+
+  if (!resposta.ok) {
+    const corpo = await resposta.text();
+    if (resposta.status === 401 || /"code"\s*:\s*190/.test(corpo) || /OAuthException/.test(corpo)) {
+      throw new InstagramAuthError(`Token do Instagram invalido/expirado (${resposta.status}): ${corpo}`);
+    }
+    throw new Error(`Falha ao renovar token do Instagram (${resposta.status}): ${corpo}`);
+  }
+
+  const dados = (await resposta.json()) as { access_token?: string; expires_in?: number };
+  if (!dados.access_token || !dados.expires_in) {
+    throw new Error("Resposta da renovacao do token do Instagram sem access_token/expires_in");
+  }
+  return { accessToken: dados.access_token, expiraEmSegundos: dados.expires_in };
+}

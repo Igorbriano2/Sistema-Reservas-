@@ -1,0 +1,2 @@
+ALTER TABLE "instagram_connections" ADD COLUMN "token_renovado_em" timestamp with time zone;--> statement-breakpoint
+ALTER TABLE "instagram_connections" ADD COLUMN "token_expira_em" timestamp with time zone;

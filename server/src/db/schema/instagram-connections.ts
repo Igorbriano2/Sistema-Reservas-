@@ -1,4 +1,4 @@
-import { pgTable, uuid, text, pgEnum, index } from "drizzle-orm/pg-core";
+import { pgTable, uuid, text, pgEnum, index, timestamp } from "drizzle-orm/pg-core";
 import { empresas } from "./empresas.js";
 import { unidades } from "./unidades.js";
 
@@ -30,6 +30,10 @@ export const instagramConnections = pgTable(
     // Deve ser armazenado cifrado pela camada de aplicacao (nunca em texto puro).
     accessTokenEncrypted: text("access_token_encrypted").notNull(),
     status: instagramConnectionStatusEnum("status").notNull().default("ativo"),
+    // Renovacao automatica do token de longa duracao (60 dias, ver
+    // lib/instagram-token-refresh.ts) - nulos ate a primeira renovacao dar certo.
+    tokenRenovadoEm: timestamp("token_renovado_em", { withTimezone: true }),
+    tokenExpiraEm: timestamp("token_expira_em", { withTimezone: true }),
   },
   (table) => [
     index("instagram_connections_empresa_id_idx").on(table.empresaId),

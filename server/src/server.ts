@@ -2,6 +2,7 @@ import { env } from "./config/env.js";
 import { createApp } from "./app.js";
 import { db } from "./db/client.js";
 import { iniciarAgendadorWhatsapp } from "./lib/whatsapp-scheduler.js";
+import { iniciarRenovacaoDoTokenDoInstagram } from "./lib/instagram-token-refresh.js";
 
 const app = createApp();
 
@@ -16,6 +17,7 @@ if (env.NODE_ENV === "production") {
 // Instancia unica de proposito - mesma premissa ja documentada pro agrupamento de
 // mensagens do agente do Instagram (ver lib/whatsapp-scheduler.ts).
 iniciarAgendadorWhatsapp(db);
+iniciarRenovacaoDoTokenDoInstagram(db);
 
 app.listen(env.PORT, () => {
   console.log(`Servidor rodando na porta ${env.PORT} (${env.NODE_ENV})`);

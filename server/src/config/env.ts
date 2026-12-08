@@ -110,6 +110,9 @@ const envSchema = z.object({
   WHATSAPP_TEMPLATE_LANG: z.string().default("pt_BR"),
   // Cron (formato node-cron) de quando as 3 rotinas diarias de marketing rodam.
   WHATSAPP_SCHEDULER_CRON: z.string().default("0 10 * * *"),
+  // Renovacao automatica do token do Instagram (lib/instagram-token-refresh.ts) -
+  // roda todo dia de madrugada; so renova quem esta com o token ha mais de 15 dias.
+  INSTAGRAM_TOKEN_REFRESH_CRON: z.string().default("30 3 * * *"),
 });
 
 // Em producao, alguns "optional" acima deixam de ser opcionais de verdade - sem eles o
